@@ -32,8 +32,8 @@ frame		resd	1	; 4 byte animation frame counter
 exitCode	resq	1	; Exit code of the program
 
 section	.data:
-WINDOW_WIDTH	dq	640
-WINDOW_HEIGHT	dq	480
+windowWidth	dq	640
+windowHeight	dq	480
 
 section	.text
 global	_start
@@ -42,13 +42,15 @@ global	_start
 ;	_start
 ;	_exit
 ;	_fetchPixelBuffer
+;	_updateWindowSize
+;	_drawBoard
 
 _start:
 	and	rsp,-16					; Remove 16 from the stack pointer so as to include important data
 
 	; Open a gui window
-	mov	edi,[WINDOW_WIDTH]			; Pass the windows width to the function
-	mov	esi,[WINDOW_HEIGHT]			; Pass the windows height to the function
+	mov	edi,[windowWidth]			; Pass the windows width to the function
+	mov	esi,[windowHeight]			; Pass the windows height to the function
 	lea	rdx,[title]				; Move the title pointer to the function
 	call	winfb_open				; Call the winfb_open function
 	test	rax,rax					; Check if the function failed
@@ -132,15 +134,92 @@ _updateWindowSize:
 	; Update the width
 	mov	rdi,[handle]
 	call	winfb_width
-	mov	[WINDOW_WIDTH],rax
+	mov	[windowWidth],rax
 
 	; Update the height
 	mov	rdi,[handle]
 	call	winfb_height
-	mov	[WINDOW_HEIGHT],rax
+	mov	[windowHeight],rax
 
 	; Update the pixel buffer
 	push	[handle]
 	call	_fetchPixelBuffer
 	add	rsp,8
 	ret
+
+; drawBoard()
+; Draws the board of the game
+; Pre-conditions:
+;	NA
+; Post-conditions:
+;	The window now contains an image of the board
+_drawBoard:
+
+%define	startX		rsp+0x0				; Contains the first x pad
+%define endX		rsp+0x8				; Contains the second x pad
+%define startY		rsp+0x10			; Contains the first y pad
+%define endY		rsp+0x18			; Contains the second y pad
+%define	caseSize	rsp+0x20			; Contains the size of a case in pixels
+%define	boardSize	rsp+0x28			; Contains the size of the board in pixels
+%define smallPadding	rsp+0x30			; Contains a pointer pointing to the first smallest padding pair
+%define largePadding	rsp+0x38			; Contains a pointer pointing to the first largest padding pair
+%define smallSide	rsp+0x40			; Contains the value of the smallest side of the window in pixels
+%define largeSide	rsp+0x48			; Contains the value of the largest side of the window in pixels
+
+	; Set the stack frame
+	push	rbp					; Save the previous stack base
+	mov	rbp,rsp					; Start the stack frame
+
+	; Reserve memory for the variables
+	sub	rsp,0x30
+	push	0
+	push	0
+	push	0
+	push	0
+
+	; Find the small/large side/padding
+	cmp	qword [windowWidth],[windowHeight]	; width > height
+	jg	.widthIsLargest				; if width > height, go to widthIsLargest block of code
+	jle	.heightIsLargest			; else, go to heightIsLargest block of code
+.widthIsLargest:
+	mov	qword [largeSide],[windowWidth]		; Move the width of the window to the largeSide variable
+	mov	qword [smallSize],[windowHeight]	; Move the height of the window to the smallSide
+	mov	qword [largePadding],startX		; Move the startX pointer to the large padding pointer
+	mov	qword [smallPadding],startY		; Move the startY pointer to the small padding pointer
+	jmp	.findValues				; Jump to findValues block
+.heightIsLargest:
+	mov	qword [largeSide],[windowHeight]	; Move the height of the window to the largeSide variable
+	mov	qword [largeSide],[windowWidth]		; Move the width of the window to the smallSide
+	mov	qword [largePadding],startY		; Move the startY pointer to the large padding pointer
+	mov	qword [smallPadding],startX		; Move the startX pointer to the small padding pointer
+
+	; Find the missing values for case size, board size, startX/Y endX/Y
+.findValues:
+
+	; Find the cases size
+	mov	rax,[smallSide]				; Move the small side value to the numerator
+	mov	rbx,8					; Add 8 to the denumerator
+	div	rbx					; smallSide/8
+	mov	[caseSize],rax
+
+	; Find the small padding size by setting it as the space that will not be used by the board (ie the modulus of smallSide/8)
+	mov	rbx,[smallPadding]			; Move the smallPadding pointer to rbx
+	add	rbx,8					; Switch to the second pad
+	mov	[rbx],rdx				; Move the modulus to the pad
+
+	; Find the size of the board as a whole
+	mov	rax,[smallSide]				; Move the small side to rax
+	sub	rax,[rbx]				; Remove the pad length
+	mov	[boardSize],rax				; Store the result to boardSize
+
+	; Find the size of the larger paddings
+	mov	rax,[largeSide]				; Move the value of the large side to rax
+	sub	rax,[boardSize]				; Remove the boards length from the large side
+	mov	rbx,2					; Move 2 to the denominator
+	div	rbx					; The length of the two pads divided by two
+	mov	rcx,[largePadding]			; Move the pointer to the large padding to rcx
+	mov	[rcx],rax				; Move the size of the first padding to the first pad
+	mov	rbx,rcx					; Copy the pointer of the first pad to rbx
+	add	rbx,8					; Move the pointer to the second pad
+	mov	qword [rbx],[rcx]			; Move the length of the first pad to the second
+	add	[rbx],rdx				; Add the modulus to the second pad

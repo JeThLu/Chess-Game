@@ -144,10 +144,63 @@ int32_t winfb_poll(uint64_t handle, uint64_t *out_code) {
             return WINFB_EV_KEY;
         }
         if (ev.type == ConfigureNotify) {
-            return WINFB_EV_RESIZE;
+            int new_w = ev.xconfigure.width;
+            int new_h = ev.xconfigure.height;
+            if (new_w > 0 && new_h > 0 && (new_w != fb->width || new_h != fb->height)) {
+                uint32_t *new_pixels = (uint32_t *)calloc((size_t)new_w * (size_t)new_h, sizeof(uint32_t));
+                if (new_pixels) {
+                    int screen = DefaultScreen(fb->dpy);
+                    XImage *new_img = XCreateImage(
+                        fb->dpy, DefaultVisual(fb->dpy, screen),
+                        (unsigned int)DefaultDepth(fb->dpy, screen),
+                        ZPixmap, 0, (char *)new_pixels,
+                        (unsigned int)new_w, (unsigned int)new_h,
+                        32, new_w * 4
+                    );
+                    if (new_img) {
+                        /* Copy overlapping top-left region so existing content doesn't vanish */
+                        int copy_w = new_w < fb->width ? new_w : fb->width;
+                        int copy_h = new_h < fb->height ? new_h : fb->height;
+                        for (int y = 0; y < copy_h; y++) {
+                            memcpy(
+                                &new_pixels[(size_t)y * (size_t)new_w],
+                                &fb->pixels[(size_t)y * (size_t)fb->width],
+                                (size_t)copy_w * sizeof(uint32_t)
+                            );
+                        }
+
+                        if (fb->img) {
+                            fb->img->data = NULL;
+                            XDestroyImage(fb->img);
+                        }
+                        free(fb->pixels);
+
+                        fb->pixels = new_pixels;
+                        fb->img = new_img;
+                        fb->width = new_w;
+                        fb->height = new_h;
+
+                        if (out_code) {
+                            *out_code = ((uint64_t)(uint32_t)new_w << 32) | (uint32_t)new_h;
+                        }
+                        return WINFB_EV_RESIZE;
+                    }
+                    free(new_pixels);
+                }
+            }
         }
     }
     return WINFB_EV_NONE;
+}
+
+int32_t winfb_width(uint64_t handle) {
+    WinFb *fb = (WinFb *)(uintptr_t)handle;
+    return fb ? (int32_t)fb->width : 0;
+}
+
+int32_t winfb_height(uint64_t handle) {
+    WinFb *fb = (WinFb *)(uintptr_t)handle;
+    return fb ? (int32_t)fb->height : 0;
 }
 
 /* Destroys window and frees resources. */
